@@ -20,10 +20,9 @@ from deps import (
 
 router = APIRouter()
 
-# Quanto tempo um link de convite vale. Os links são repassados à mão (não há
-# SMTP) e o responsável de cada planta leva dias pra distribuir, então 7 dias
-# vencia antes de todo mundo aceitar.
-INVITE_VALID_DAYS = 30
+# Quanto tempo um link de convite vale. Convite vencido se renova com
+# "Reenviar" na lista de convites pendentes.
+INVITE_VALID_DAYS = 7
 
 # ---------------- Dashboard & Metrics ----------------
 @router.get("/dashboard/stats")
