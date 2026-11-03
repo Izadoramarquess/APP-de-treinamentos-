@@ -290,7 +290,7 @@ Object.assign(App, {
         const tbody=document.querySelector('#inv-table tbody'); tbody.innerHTML='';
         if(!invites.length){tbody.innerHTML='<tr><td colspan="6"><div class="empty-state"><div class="empty-icon">📬</div><p>Nenhum convite encontrado.</p></div></td></tr>';return;}
         invites.forEach(i=>{
-            const expira=i.invite_date?new Date(new Date(i.invite_date).getTime()+7*24*60*60*1000).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—';
+            const expira=i.invite_expires_at?new Date(i.invite_expires_at).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—';
             tbody.innerHTML+=`<tr>
                 <td><strong>${i.username}</strong><br><small style="color:var(--text-dim)">${i.email}</small></td>
                 <td>${this.statusBadge(i.status)}</td>

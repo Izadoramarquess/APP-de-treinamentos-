@@ -20,6 +20,11 @@ from deps import (
 
 router = APIRouter()
 
+# Quanto tempo um link de convite vale. Os links são repassados à mão (não há
+# SMTP) e o responsável de cada planta leva dias pra distribuir, então 7 dias
+# vencia antes de todo mundo aceitar.
+INVITE_VALID_DAYS = 30
+
 # ---------------- Dashboard & Metrics ----------------
 @router.get("/dashboard/stats")
 def dashboard_stats(
@@ -291,7 +296,7 @@ def _create_invite_record(db: Session, username: str, email: str, role: str, dep
         company_id=company_id,
         status="convite_pendente",
         invite_token=invite_token,
-        invite_expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=7),
+        invite_expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=INVITE_VALID_DAYS),
         invited_by_id=invited_by_id
     )
     db.add(db_user)
@@ -426,7 +431,7 @@ def resend_invite(user_id: int, db: Session = Depends(get_db), current_user: mod
 
     invite_token = secrets.token_urlsafe(32)
     user.invite_token = invite_token
-    user.invite_expires_at = datetime.datetime.utcnow() + datetime.timedelta(days=7)
+    user.invite_expires_at = datetime.datetime.utcnow() + datetime.timedelta(days=INVITE_VALID_DAYS)
     user.status = "convite_pendente"
     user.invited_by_id = current_user.id
     db.commit()
@@ -494,7 +499,8 @@ def list_invites(db: Session = Depends(get_db), current_user: models.User = Depe
             "status": u.status,
             "team_id": u.team_id,
             "invited_by": inviter,
-            "invite_date": iso_utc(u.invite_expires_at - datetime.timedelta(days=7)) if u.invite_expires_at else None,
+            "invite_date": iso_utc(u.invite_expires_at - datetime.timedelta(days=INVITE_VALID_DAYS)) if u.invite_expires_at else None,
+            "invite_expires_at": iso_utc(u.invite_expires_at) if u.invite_expires_at else None,
             "last_email_date": iso_utc(last_log.sent_at) if last_log else None,
             "last_email_status": last_log.status if last_log else None
         })
@@ -616,7 +622,7 @@ def create_team(
                 team_id=team.id,
                 company_id=resolved_company_id,
                 invite_token=invite_t,
-                invite_expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=7),
+                invite_expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=INVITE_VALID_DAYS),
                 invited_by_id=current_user.id
             )
             db.add(new_user)
