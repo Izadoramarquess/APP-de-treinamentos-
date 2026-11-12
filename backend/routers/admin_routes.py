@@ -15,7 +15,7 @@ import email_utils
 from auth import get_password_hash
 from deps import (
     get_db, authorize, iso_utc, DEFAULT_DEPARTMENT, check_upload_size, resolve_company_id, check_same_company,
-    ALLOWED_IMAGE_EXT, safe_filename, UPLOADS_DIR, get_led_team_ids, ensure_leader_has_team,
+    ALLOWED_IMAGE_EXT, safe_filename, UPLOADS_DIR, get_led_team_ids, ensure_leader_has_team, require_super_admin,
 )
 
 router = APIRouter()
@@ -301,6 +301,9 @@ def _create_invite_record(db: Session, username: str, email: str, role: str, dep
     db.add(db_user)
     db.commit()
     db.refresh(db_user)
+    # Convite já como liderança: sem isso nascia "líder órfão" (sem equipe
+    # liderada), igual ao que os outros caminhos de promoção já evitam.
+    ensure_leader_has_team(db, db_user)
 
     base_url = os.getenv("BASE_URL", "http://localhost:8000")
     invite_link = f"{base_url}/?view=convite&token={invite_token}"
@@ -669,7 +672,7 @@ def create_team(
 
 # ---------------- Empresas (super_admin) ----------------
 @router.get("/companies", response_model=List[models.CompanySchema])
-def list_companies(db: Session = Depends(get_db), current_user: models.User = Depends(authorize(["super_admin"]))):
+def list_companies(db: Session = Depends(get_db), current_user: models.User = Depends(require_super_admin)):
     return db.query(models.Company).order_by(models.Company.name).all()
 
 @router.get("/companies/public")
@@ -687,7 +690,7 @@ def create_company(
     cnpj: str = Form(None),
     logo: UploadFile = File(None),
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(authorize(["super_admin"]))
+    current_user: models.User = Depends(require_super_admin)
 ):
     logo_path = None
     if logo and logo.filename:
@@ -713,7 +716,7 @@ def update_company(
     cnpj: str = Form(None),
     logo: UploadFile = File(None),
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(authorize(["super_admin"]))
+    current_user: models.User = Depends(require_super_admin)
 ):
     company = db.query(models.Company).filter(models.Company.id == company_id).first()
     if not company:

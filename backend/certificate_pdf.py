@@ -471,6 +471,15 @@ def _draw_nr_logo(c, w, h, company_logo_url):
                 preserveAspectRatio=True, mask="auto")
 
 
+def _format_cpf(cpf) -> str:
+    """CPF guardado só com dígitos (importação em lote) sai como 000.000.000-00;
+    qualquer outra coisa é impressa do jeito que foi digitada."""
+    digits = "".join(ch for ch in str(cpf) if ch.isdigit())
+    if len(digits) == 11:
+        return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
+    return str(cpf)
+
+
 def generate_nr_certificate_pdf(full_name, cpf, course_title, issued_at, workload_hours,
                                  company_name, company_cnpj, city,
                                  company_logo_url, instructor_name, instructor_role,
@@ -500,7 +509,7 @@ def generate_nr_certificate_pdf(full_name, cpf, course_title, issued_at, workloa
 
     partes = []
     if cpf:
-        partes.append(f"PORTADOR DO CPF: {cpf};")
+        partes.append(f"PORTADOR DO CPF: {_format_cpf(cpf)};")
     course_nr = f"NR-{nr_number}" if nr_number else ""
     data_str = ""
     if issued_at:
