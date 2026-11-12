@@ -51,31 +51,49 @@ Object.assign(App, {
         const modal=document.getElementById('modal-container'), body=document.getElementById('modal-body');
         const coursesRes=await fetch('/courses',{headers:this.apiHeaders()}); const courses=await coursesRes.json();
         body.className='';
-        body.innerHTML=`<h3 style="margin-bottom:1rem;color:var(--primary)">Atribuir Curso — ${username}</h3>
+        body.innerHTML=`<h3 style="margin-bottom:1rem;color:var(--primary)">Atribuir Cursos — ${username}</h3>
             <form id="assign-form">
-                <div class="form-group"><label>Curso</label>
-                    <select id="a-course" class="form-control">${courses.map(c=>`<option value="${c.id}">${c.title}</option>`).join('')}</select>
+                <div class="form-group"><label>Cursos (marque quantos quiser)</label>
+                    <label style="display:flex;gap:0.5rem;align-items:center;font-weight:600;padding:0.35rem 0;cursor:pointer;text-transform:none;letter-spacing:0;font-size:0.9rem">
+                        <input type="checkbox" id="a-all"> Selecionar todos
+                    </label>
+                    <div id="a-courses" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:0.4rem 0.7rem">
+                        ${courses.map(c=>`<label style="display:flex;gap:0.5rem;align-items:center;padding:0.3rem 0;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:500;font-size:0.9rem">
+                            <input type="checkbox" class="a-course-cb" value="${c.id}"> ${c.title}</label>`).join('')}
+                    </div>
                 </div>
                 <div style="display:flex;gap:0.5rem;margin-top:1rem">
                     <button type="submit" class="btn btn-primary" style="flex:1">Atribuir</button>
                     <button type="button" class="btn btn-secondary" style="flex:1" onclick="App.closeModal()">Cancelar</button>
                 </div>
             </form>`;
+        const boxes=()=>[...document.querySelectorAll('.a-course-cb')];
+        document.getElementById('a-all').onchange=(e)=>boxes().forEach(cb=>cb.checked=e.target.checked);
         document.getElementById('assign-form').onsubmit=async(e)=>{
             e.preventDefault();
+            const chosen=boxes().filter(cb=>cb.checked);
+            if(!chosen.length){alert('Marque pelo menos um curso.');return;}
             const btn=e.target.querySelector('button[type="submit"]'); btn.disabled=true; btn.textContent='Atribuindo...';
-            const fd=new FormData();
-            fd.append('user_id',userId); fd.append('course_id',document.getElementById('a-course').value);
-            const res=await fetch('/enrollments',{method:'POST',headers:this.apiHeaders(),body:fd});
-            if(res.ok){
+            // Um POST por curso (mesmo endpoint de antes); a lista de falhas
+            // aparece no final pra ninguém achar que tudo foi atribuído.
+            const failed=[];
+            for(const cb of chosen){
+                const fd=new FormData();
+                fd.append('user_id',userId); fd.append('course_id',cb.value);
+                const res=await fetch('/enrollments',{method:'POST',headers:this.apiHeaders(),body:fd});
+                if(!res.ok){
+                    const d=await res.json().catch(()=>({}));
+                    failed.push(`${cb.parentElement.textContent.trim()}: ${d.detail||'erro'}`);
+                }
+            }
+            if(!failed.length){
                 this.closeModal();
-                alert('Curso atribuído com sucesso!');
+                alert(chosen.length===1?'Curso atribuído com sucesso!':`${chosen.length} cursos atribuídos com sucesso!`);
                 // Recarregar a visão atual
                 if(this.user.role==='lideranca') this.renderLeaderDashboard();
                 else this.renderAdminUsers();
             } else {
-                const d=await res.json();
-                alert(d.detail||'Erro ao atribuir curso.');
+                alert(`Não consegui atribuir ${failed.length} de ${chosen.length} curso(s):\n${failed.join('\n')}`);
                 btn.disabled=false; btn.textContent='Atribuir';
             }
         };

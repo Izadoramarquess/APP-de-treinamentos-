@@ -22,7 +22,7 @@ router = APIRouter()
 
 # Quanto tempo um link de convite vale. Convite vencido se renova com
 # "Reenviar" na lista de convites pendentes.
-INVITE_VALID_DAYS = 7
+INVITE_VALID_DAYS = 60
 
 # ---------------- Dashboard & Metrics ----------------
 @router.get("/dashboard/stats")
@@ -404,6 +404,14 @@ def enroll_user(
         raise HTTPException(status_code=403, detail="Você só pode atribuir cursos a membros da sua equipe.")
     if current_user.role == "admin" and target_user.company_id != current_user.company_id:
         raise HTTPException(status_code=403, detail="Você só pode atribuir cursos a usuários da sua empresa.")
+
+    # Atribuir de novo o mesmo curso não cria uma segunda matrícula (com a
+    # seleção múltipla, marcar um curso que a pessoa já tem é fácil).
+    enrollment = db.query(models.Enrollment).filter(
+        models.Enrollment.user_id == user_id, models.Enrollment.course_id == course_id
+    ).first()
+    if enrollment:
+        return enrollment
 
     enrollment = models.Enrollment(user_id=user_id, course_id=course_id)
     db.add(enrollment)
