@@ -109,7 +109,7 @@ Object.assign(App, {
                 <video id="st-video" src="${target.video_url}" controls autoplay style="width:100%;display:block;max-height:68vh"></video>
                 <div id="quiz-overlay" style="display:none;position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(7,19,38,.95);align-items:center;justify-content:center;padding:2rem;box-sizing:border-box;pointer-events:all;z-index:10">
                     <div style="width:100%;max-width:520px">
-                        <div style="display:inline-block;padding:3px 10px;background:rgba(59,130,246,.2);border:1px solid rgba(59,130,246,.4);border-radius:20px;font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#93c5fd;margin-bottom:0.75rem">Quiz</div>
+                        <div style="display:inline-block;padding:3px 10px;background:rgba(59,130,246,.2);border:1px solid rgba(59,130,246,.4);border-radius:20px;font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#93c5fd;margin-bottom:0.75rem" id="q-label">Quiz</div>
                         <h3 id="q-text-display" style="color:white;margin-bottom:1.25rem;line-height:1.45;font-size:1.05rem"></h3>
                         <div id="q-opts" style="display:flex;flex-direction:column;gap:0.5rem"></div>
                     </div>
@@ -117,17 +117,55 @@ Object.assign(App, {
             </div>
             ${alreadyDone?'<div style="margin-top:1rem;text-align:center;padding:0.75rem;background:rgba(34,197,94,.15);border-radius:8px;color:#86efac;font-size:0.88rem">✓ Módulo já concluído — você está revisando o conteúdo</div>':''}`;
 
-        const video=document.getElementById('st-video'), asked=new Set();
+        const video=document.getElementById('st-video');
+        const questions=[...inlineQuizzes].sort((a,b)=>(a.timestamp||0)-(b.timestamp||0)||a.id-b.id);
+        const asked=new Set(), answeredOk=new Set();
+        let queue=[], showing=false, finalMode=false, finalTotal=0;
         let moduleCompleted=false; // Flag para evitar duplo registro
+
+        const conclude=()=>{
+            if(alreadyDone||moduleCompleted) return;
+            moduleCompleted=true; // Previne chamadas múltiplas
+            this.markModuleComplete(moduleId).then(ok=>{ if(!ok) moduleCompleted=false; });
+        };
+        // Uma pergunta por vez, sempre na fila: antes, perguntas no mesmo instante
+        // (ex.: as de prova final, todas em timestamp 0) apareciam todas juntas e só
+        // a última ficava na tela, então as outras nunca eram respondidas e o
+        // servidor recusava a conclusão do módulo.
+        const askNext=()=>{
+            const q=queue[0];
+            if(!q){
+                showing=false;
+                document.getElementById('quiz-overlay').style.display='none';
+                video.controls=true;
+                if(video.ended) conclude(); else video.play().catch(()=>{});
+                return;
+            }
+            showing=true; video.pause(); video.controls=false;
+            const label=finalMode?`Prova final · ${finalTotal-queue.length+1} de ${finalTotal}`:'Quiz';
+            this.showQuizOverlay(q,label,()=>{ answeredOk.add(q.id); queue.shift(); askNext(); });
+        };
         video.ontimeupdate=()=>{
             if(video.paused) return;
-            inlineQuizzes.forEach(q=>{
-                if(Math.abs(video.currentTime-q.timestamp)<0.5&&!asked.has(q.id)){asked.add(q.id);video.pause();video.controls=false;this.showQuizOverlay(q);}
-            });
-            if(video.duration>0&&video.currentTime>=video.duration-1&&!alreadyDone&&!moduleCompleted){
-                moduleCompleted=true; // Previne chamadas múltiplas
-                this.markModuleComplete(moduleId).then(ok=>{ if(!ok) moduleCompleted=false; });
+            // Perguntas com tempo marcado: aparecem quando o vídeo chega nelas (ou
+            // quando o aluno arrasta a barra e passa por elas, em ordem).
+            const due=questions.filter(q=>q.timestamp>0&&q.timestamp<=video.currentTime&&!asked.has(q.id));
+            if(due.length){
+                due.forEach(q=>{asked.add(q.id);queue.push(q);});
+                if(!showing) askNext();
             }
+            // Módulo sem pergunta nenhuma: conta como concluído no último segundo.
+            if(!questions.length&&video.duration>0&&video.currentTime>=video.duration-1) conclude();
+        };
+        // Fim do vídeo: o que ainda não foi respondido (perguntas sem tempo marcado
+        // = prova final, mais qualquer uma que o aluno tenha pulado) vem agora, uma
+        // por vez; o módulo só conclui depois da última resposta certa.
+        video.onended=()=>{
+            if(alreadyDone) return;
+            const rest=questions.filter(q=>!answeredOk.has(q.id)&&!queue.includes(q));
+            rest.forEach(q=>asked.add(q.id));
+            if(rest.length){ queue.push(...rest); finalMode=true; finalTotal=queue.length; if(!showing) askNext(); }
+            else if(!showing) conclude();
         };
     },
 
@@ -144,6 +182,10 @@ Object.assign(App, {
             }
             const data=await res.json();
             if(data.certificate_issued) this._showCertificateToast();
+            else this._showToast('✓ Módulo concluído!');
+            // A lista de módulos por trás do player continuava mostrando o módulo
+            // como pendente até o aluno sair e voltar; atualiza já.
+            if(this.currentCourse) this.showStudentModules(this.currentCourse.id,this.currentCourse.title);
             return true;
         }catch(e){ console.error('Erro ao registrar progresso:', e); return false; }
     },
@@ -163,8 +205,9 @@ Object.assign(App, {
     // A resposta certa nunca vem do servidor para o aluno — cada clique é
     // corrigido no back-end via /questions/{id}/check, que só devolve
     // certo/errado, nunca o gabarito.
-    async showQuizOverlay(q) {
+    async showQuizOverlay(q, label='Quiz', onCorrect=null) {
         const overlay=document.getElementById('quiz-overlay'); overlay.style.display='flex';
+        document.getElementById('q-label').textContent=label;
         document.getElementById('q-text-display').textContent=q.text;
         const opts=document.getElementById('q-opts'); opts.innerHTML='';
         ['A','B','C','D'].forEach(l=>{
@@ -178,7 +221,10 @@ Object.assign(App, {
                 const fd=new FormData(); fd.append('selected_option', l);
                 const res=await fetch(`/questions/${q.id}/check`,{method:'POST',headers:this.apiHeaders(),body:fd});
                 const data=res.ok?await res.json():{correct:false};
-                if(data.correct){overlay.style.display='none';const v=document.getElementById('st-video');v.controls=true;v.play();}
+                if(data.correct){
+                    if(onCorrect) return onCorrect();
+                    overlay.style.display='none';const v=document.getElementById('st-video');v.controls=true;v.play();
+                }
                 else{btn.style.background='rgba(239,68,68,.2)';btn.style.borderColor='rgba(239,68,68,.45)';btn.style.color='#fca5a5';btn.disabled=true;}
             };
             opts.appendChild(btn);
