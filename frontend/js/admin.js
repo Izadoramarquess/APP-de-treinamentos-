@@ -57,10 +57,11 @@ Object.assign(App, {
                 <button onclick="App.showBulkImportModal()" style="margin-left:auto;padding:7px 14px;border-radius:8px;font-size:0.85rem;cursor:pointer;background:var(--bg-main);border:1px solid var(--border);color:var(--text-main);font-family:Outfit,sans-serif;font-weight:600">⬆ Importar CSV</button>
             </div>
             <div id="f-chips" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem"></div>
+            <div id="u-bulkbar" style="display:none;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.75rem;padding:8px 12px;border-radius:10px;background:var(--bg-main);border:1px solid var(--primary)"></div>
             <div class="card" style="overflow-x:auto;padding:0">
                 <table id="u-table">
-                    <thead><tr><th>Usuário</th><th>E-mail</th>${isSuper?'<th>Empresa</th>':''}<th>Depto</th><th>Cargo</th><th>Status</th><th>Ações</th></tr></thead>
-                    <tbody><tr><td colspan="${isSuper?7:6}" class="loader">Carregando</td></tr></tbody>
+                    <thead><tr><th style="width:34px"><input type="checkbox" id="u-selall" title="Selecionar todos desta lista" onchange="App._selectAllVisible(this.checked)"></th><th>Usuário</th><th>E-mail</th>${isSuper?'<th>Empresa</th>':''}<th>Depto</th><th>Cargo</th><th>Status</th><th>Ações</th></tr></thead>
+                    <tbody><tr><td colspan="${isSuper?8:7}" class="loader">Carregando</td></tr></tbody>
                 </table>
             </div>`;
         const [res, companies] = await Promise.all([
@@ -80,10 +81,16 @@ Object.assign(App, {
         document.getElementById('f-chips').innerHTML=this._filterBarHtml('users', users);
         const tbody=document.querySelector('#u-table tbody');
         const list=this._visibleItems('users', users);
-        if(!list.length){tbody.innerHTML=`<tr><td colspan="${isSuper?7:6}"><div class="empty-state"><div class="empty-icon">👥</div><p>Nenhum usuário nesta lista.</p></div></td></tr>`;return;}
+        this._sel=this._sel||new Set();
+        // só continua selecionado quem ainda está visível na lista atual
+        const vis=new Set(list.map(u=>u.id));
+        [...this._sel].forEach(id=>{ if(!vis.has(id)) this._sel.delete(id); });
+        this._paintBulkBar(list);
+        if(!list.length){tbody.innerHTML=`<tr><td colspan="${isSuper?8:7}"><div class="empty-state"><div class="empty-icon">👥</div><p>Nenhum usuário nesta lista.</p></div></td></tr>`;return;}
         tbody.innerHTML=list.map(u=>{
             const g=this._userGroup(u.status);
             return `<tr>
+                <td>${this.user.id!==u.id?`<input type="checkbox" class="u-sel" ${this._sel.has(u.id)?'checked':''} onchange="App._toggleSel(${u.id},this.checked)">`:''}</td>
                 <td><strong>${u.username}</strong>${u.full_name?`<br><small style="color:var(--text-dim)">${u.full_name}</small>`:''}</td>
                 <td style="font-size:0.82rem;color:var(--text-dim)">${u.email}</td>
                 ${isSuper?`<td style="font-size:0.82rem;color:var(--text-dim)">${companyName(u.company_id)}</td>`:''}
@@ -102,6 +109,65 @@ Object.assign(App, {
                 </div></td>
             </tr>`;
         }).join('');
+    },
+
+    _toggleSel(id, on) {
+        this._sel=this._sel||new Set();
+        on?this._sel.add(id):this._sel.delete(id);
+        this._paintBulkBar(this._visibleItems('users', this._uData||[]));
+    },
+    _selectAllVisible(on) {
+        this._sel=this._sel||new Set();
+        this._visibleItems('users', this._uData||[]).forEach(u=>{ if(u.id!==this.user.id){ on?this._sel.add(u.id):this._sel.delete(u.id); } });
+        document.querySelectorAll('#u-table .u-sel').forEach(c=>c.checked=on);
+        this._paintBulkBar(this._visibleItems('users', this._uData||[]));
+    },
+    _paintBulkBar(list) {
+        const bar=document.getElementById('u-bulkbar'); if(!bar) return;
+        const n=this._sel.size;
+        const all=document.getElementById('u-selall');
+        const selectable=list.filter(u=>u.id!==this.user.id);
+        if(all){ all.checked=n>0&&selectable.length>0&&selectable.every(u=>this._sel.has(u.id)); all.indeterminate=n>0&&!all.checked; }
+        if(!n){ bar.style.display='none'; return; }
+        const chosen=(this._uData||[]).filter(u=>this._sel.has(u.id));
+        const toOff=chosen.filter(u=>this._userGroup(u.status)!=='desligado').length;
+        const toOn=chosen.length-toOff;
+        const btn=(label,fn,kind)=>this.actionBtn(label,fn,kind);
+        bar.style.display='flex';
+        bar.innerHTML=`<strong style="font-size:0.9rem">${n} selecionado${n>1?'s':''}</strong>
+            ${toOff?btn(`Desligar ${toOff}`,`App.bulkSetStatus('inactive')`,'danger'):''}
+            ${toOn?btn(`↩ Reativar ${toOn}`,`App.bulkSetStatus('ativo')`,'success'):''}
+            ${btn('Limpar seleção',`App._clearSel()`)}`;
+    },
+    _clearSel() { this._sel=new Set(); this._paintUsers(); },
+    async bulkSetStatus(status) {
+        const off = status==='inactive';
+        const chosen=(this._uData||[]).filter(u=>this._sel.has(u.id) && (off ? this._userGroup(u.status)!=='desligado' : this._userGroup(u.status)==='desligado'));
+        if(!chosen.length) return;
+        const names=chosen.slice(0,8).map(u=>u.username).join(', ')+(chosen.length>8?` e mais ${chosen.length-8}`:'');
+        const msg = off
+            ? `Desligar ${chosen.length} pessoa(s)?
+
+${names}
+
+Elas perdem o acesso e saem das listas e do progresso. O histórico é mantido e dá para reativar depois.`
+            : `Reativar ${chosen.length} pessoa(s)?
+
+${names}
+
+Elas voltam a poder entrar.`;
+        if(!confirm(msg)) return;
+        const failed=[];
+        for(const u of chosen){
+            const fd=new FormData(); fd.append('new_status',status);
+            try{
+                const r=await fetch(`/admin/users/${u.id}/status`,{method:'POST',headers:this.apiHeaders(),body:fd});
+                if(!r.ok) failed.push(u.username);
+            }catch(e){ failed.push(u.username); }
+        }
+        this._sel=new Set();
+        await this.renderAdminUsers();
+        if(failed.length) alert(`Não consegui alterar: ${failed.join(', ')}.`);
     },
 
     async changeUserStatus(id, status, msg) {
