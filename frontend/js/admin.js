@@ -169,10 +169,11 @@ Object.assign(App, {
                 </div>`).join('');
             const dl=document.getElementById('bi-download-links');
             if(dl) dl.onclick=()=>{
-                const csv='﻿email,link_do_convite\r\n'+withLinks.map(r=>`${r.email},${r.invite_link}`).join('\r\n')+'\r\n';
-                const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));
-                const a=document.createElement('a'); a.href=url; a.download='links_dos_convites.csv';
-                document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+                // Separador ";" e uma coluna por informação: com vírgula o Excel em
+                // português jogava tudo numa coluna só.
+                this._downloadCsv('links_dos_convites.csv',
+                    ['Nome completo','Usuário','E-mail','Link de acesso (1º acesso)'],
+                    withLinks.map(r=>[r.full_name||'',r.username||'',r.email,r.invite_link]));
             };
             btn.textContent='Importar novamente'; btn.disabled=false;
             if(data.created>0) this.renderAdminUsers();

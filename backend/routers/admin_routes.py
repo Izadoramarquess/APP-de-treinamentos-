@@ -24,6 +24,14 @@ router = APIRouter()
 # "Reenviar" na lista de convites pendentes.
 INVITE_VALID_DAYS = 60
 
+
+def _public_base_url() -> str:
+    """BASE_URL pra montar os links de convite/redefinição. Se no .env ficou
+    sem http:// (ex.: 172.30.40.22:10236), o link saía sem protocolo e não virava
+    clicável no WhatsApp/e-mail."""
+    url = (os.getenv("BASE_URL") or "http://localhost:8000").strip().rstrip("/")
+    return url if url.startswith(("http://", "https://")) else "http://" + url
+
 # ---------------- Dashboard & Metrics ----------------
 @router.get("/dashboard/stats")
 def dashboard_stats(
@@ -232,7 +240,7 @@ def admin_reset_password(user_id: int, db: Session = Depends(get_db), current_us
 
     db.commit()
 
-    base_url = os.getenv("BASE_URL", "http://localhost:8000")
+    base_url = _public_base_url()
     reset_link = f"{base_url}/?view=reset&token={reset_token}"
 
     email_sent = email_utils.send_email(
@@ -305,7 +313,7 @@ def _create_invite_record(db: Session, username: str, email: str, role: str, dep
     # liderada), igual ao que os outros caminhos de promoção já evitam.
     ensure_leader_has_team(db, db_user)
 
-    base_url = os.getenv("BASE_URL", "http://localhost:8000")
+    base_url = _public_base_url()
     invite_link = f"{base_url}/?view=convite&token={invite_token}"
     email_sent = email_utils.send_email(
         db, email, "Convite — Plataforma GeoTrilha",
@@ -382,7 +390,7 @@ async def bulk_invite_users(
         team_id = teams_by_name.get((row.get("team") or "").strip().lower())
         try:
             invite = _create_invite_record(db, username, email, role, row.get("department"), team_id, current_user.id, resolved_company_id, row.get("full_name"), row.get("cpf"))
-            results.append({"line": i, "email": email, "status": "ok", "invite_link": invite["invite_link"], "email_sent": invite["email_sent"]})
+            results.append({"line": i, "email": email, "username": username, "full_name": row.get("full_name", ""), "status": "ok", "invite_link": invite["invite_link"], "email_sent": invite["email_sent"]})
         except ValueError as e:
             results.append({"line": i, "email": email, "status": "erro", "detail": str(e)})
 
@@ -446,7 +454,7 @@ def resend_invite(user_id: int, db: Session = Depends(get_db), current_user: mod
     user.invited_by_id = current_user.id
     db.commit()
 
-    base_url = os.getenv("BASE_URL", "http://localhost:8000")
+    base_url = _public_base_url()
     invite_link = f"{base_url}/?view=convite&token={invite_token}"
 
     email_sent = email_utils.send_email(
@@ -577,7 +585,7 @@ def create_team(
         models.Course.is_standard_training == True
     ).all()
     training_names = ", ".join(c.title for c in standard_courses) or "nenhum treinamento obrigatório definido ainda"
-    base_url = os.getenv("BASE_URL", "http://localhost:8000")
+    base_url = _public_base_url()
 
     team_members_ids = []
     result_state = {"home_team_changed": False}
