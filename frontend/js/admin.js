@@ -2,15 +2,61 @@
    VISÃO ADMIN — usuários, convites, equipes, cursos/módulos, quiz
 ════════════════════════════════════════ */
 Object.assign(App, {
+    // ---- Filtro por situação + busca, compartilhado entre Usuários e Convites.
+    // O estado (aba e texto buscado) fica guardado no App: depois de resetar
+    // senha, atribuir curso etc. a tela recarrega e continua no mesmo lugar.
+    _userGroup(status) {
+        const s=(status||'').toLowerCase();
+        if(s==='ativo') return 'ativo';
+        if(s==='convite_pendente'||s==='invited') return 'enviado';
+        if(s==='convite_expirado') return 'expirado';
+        if(s==='pending') return 'aprovar';
+        return 'desligado'; // inactive, cancelled, rejected
+    },
+    _filterState(key, def) {
+        this._fs = this._fs || {};
+        if(!this._fs[key]) this._fs[key] = {chip:def, q:''};
+        return this._fs[key];
+    },
+    _filterBarHtml(key, items) {
+        const st=this._filterState(key);
+        const chips=[['todos','Todos'],['ativo','Ativos'],['enviado','Convite enviado'],['expirado','Expirados'],['aprovar','Aguardando aprovação'],['desligado','Desligados']];
+        const count=g=>g==='todos'?items.filter(i=>this._userGroup(i.status)!=='desligado').length:items.filter(i=>this._userGroup(i.status)===g).length;
+        return chips.filter(([g])=>g!=='aprovar'||count(g)>0).map(([g,l])=>{
+            const on=st.chip===g;
+            return `<button onclick="App._setChip('${key}','${g}')" style="padding:6px 12px;border-radius:20px;font-size:0.8rem;cursor:pointer;font-family:Outfit,sans-serif;font-weight:600;border:1px solid ${on?'var(--primary)':'var(--border)'};background:${on?'var(--primary)':'var(--bg-main)'};color:${on?'#fff':'var(--text-main)'}">${l} <span style="opacity:.75">${count(g)}</span></button>`;
+        }).join('');
+    },
+    _setChip(key, chip) {
+        this._filterState(key).chip=chip;
+        (key==='users'?this._paintUsers:this._paintInvites).call(this);
+    },
+    _visibleItems(key, items) {
+        const st=this._filterState(key);
+        const q=(st.q||'').trim().toLowerCase();
+        // Com texto na busca procura em TODOS (inclusive desligados): quem
+        // procura uma pessoa não quer ficar trocando de aba até achar.
+        if(q) return items.filter(i=>((i.full_name||'')+' '+i.username+' '+i.email).toLowerCase().includes(q));
+        if(st.chip==='todos') return items.filter(i=>this._userGroup(i.status)!=='desligado');
+        return items.filter(i=>this._userGroup(i.status)===st.chip);
+    },
+    _wireSearch(key, paint) {
+        const el=document.getElementById('f-search'); if(!el) return;
+        el.value=this._filterState(key).q||'';
+        el.oninput=(e)=>{ this._filterState(key).q=e.target.value; paint.call(this); };
+    },
+
     async renderAdminUsers() {
         this._resetContainerStyles();
         const isSuper = this.user.role === 'super_admin';
+        this._uSuper = isSuper;
         const container=document.getElementById('app-container');
         container.innerHTML=this.sectionHeader({title:'Gestão de Usuários',actionLabel:'+ Convidar Usuário',actionFn:'App.showInviteUserModal()'})+`
-            <div style="display:flex;gap:0.75rem;align-items:center;margin-bottom:1rem;flex-wrap:wrap">
-                <input type="text" id="u-search" class="form-control" placeholder="🔍 Buscar por nome ou e-mail..." style="max-width:320px">
+            <div style="display:flex;gap:0.75rem;align-items:center;margin-bottom:0.75rem;flex-wrap:wrap">
+                <input type="text" id="f-search" class="form-control" placeholder="🔍 Buscar por nome ou e-mail (procura em todos)..." style="max-width:360px">
                 <button onclick="App.showBulkImportModal()" style="margin-left:auto;padding:7px 14px;border-radius:8px;font-size:0.85rem;cursor:pointer;background:var(--bg-main);border:1px solid var(--border);color:var(--text-main);font-family:Outfit,sans-serif;font-weight:600">⬆ Importar CSV</button>
             </div>
+            <div id="f-chips" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem"></div>
             <div class="card" style="overflow-x:auto;padding:0">
                 <table id="u-table">
                     <thead><tr><th>Usuário</th><th>E-mail</th>${isSuper?'<th>Empresa</th>':''}<th>Depto</th><th>Cargo</th><th>Status</th><th>Ações</th></tr></thead>
@@ -21,19 +67,24 @@ Object.assign(App, {
             fetch('/admin/users',{headers:this.apiHeaders()}),
             isSuper ? this._fetchCompanies() : Promise.resolve([])
         ]);
-        const users=await res.json();
-        const companyName = id => (companies.find(c=>c.id===id)||{}).name || '—';
-        const tbody=document.querySelector('#u-table tbody'); tbody.innerHTML='';
-        if(!users.length){tbody.innerHTML=`<tr><td colspan="${isSuper?7:6}"><div class="empty-state"><div class="empty-icon">👥</div><p>Nenhum usuário.</p></div></td></tr>`;return;}
-        document.getElementById('u-search').oninput=(e)=>{
-            const q=e.target.value.trim().toLowerCase();
-            document.querySelectorAll('#u-table tbody tr[data-search]').forEach(tr=>{
-                tr.style.display = tr.dataset.search.includes(q) ? '' : 'none';
-            });
-        };
-        users.forEach(u=>{
-            tbody.innerHTML+=`<tr data-search="${(u.username+' '+u.email).toLowerCase()}">
-                <td><strong>${u.username}</strong></td>
+        this._uData=await res.json();
+        this._uCompanies=companies;
+        this._filterState('users','todos');
+        this._wireSearch('users', this._paintUsers);
+        this._paintUsers();
+    },
+
+    _paintUsers() {
+        const isSuper=this._uSuper, users=this._uData||[];
+        const companyName = id => ((this._uCompanies||[]).find(c=>c.id===id)||{}).name || '—';
+        document.getElementById('f-chips').innerHTML=this._filterBarHtml('users', users);
+        const tbody=document.querySelector('#u-table tbody');
+        const list=this._visibleItems('users', users);
+        if(!list.length){tbody.innerHTML=`<tr><td colspan="${isSuper?7:6}"><div class="empty-state"><div class="empty-icon">👥</div><p>Nenhum usuário nesta lista.</p></div></td></tr>`;return;}
+        tbody.innerHTML=list.map(u=>{
+            const g=this._userGroup(u.status);
+            return `<tr>
+                <td><strong>${u.username}</strong>${u.full_name?`<br><small style="color:var(--text-dim)">${u.full_name}</small>`:''}</td>
                 <td style="font-size:0.82rem;color:var(--text-dim)">${u.email}</td>
                 ${isSuper?`<td style="font-size:0.82rem;color:var(--text-dim)">${companyName(u.company_id)}</td>`:''}
                 <td style="font-size:0.82rem;color:var(--text-dim)">${u.department||'—'}</td>
@@ -42,16 +93,19 @@ Object.assign(App, {
                 <td><div style="display:flex;gap:4px;flex-wrap:wrap;padding:4px 0">
                     ${u.status==='pending'?this.actionBtn('✓ Aprovar',`App.changeUserStatus(${u.id},'ativo')`,'success'):''}
                     ${u.status==='pending'?this.actionBtn('✕ Rejeitar',`App.changeUserStatus(${u.id},'rejected')`,'danger'):''}
-                    ${this.actionBtn('Cargo',`App.editUserRole(${u.id},'${u.role}',${u.team_id||0},${u.company_id||0},'${(u.led_team_ids||[]).join(',')}')`)}
-                    ${this.actionBtn('🎯 Curso',`App.showAssignCourseModal(${u.id},'${u.username.replace(/'/g,"\\'")}')`)}
-                    ${this.actionBtn('🔑 Resetar',`App.triggerPasswordReset(${u.id},'${u.username}')`)}
+                    ${g==='desligado'?this.actionBtn('↩ Reativar',`App.changeUserStatus(${u.id},'ativo','Reativar ${u.username}? A pessoa volta a poder entrar.')`,'success'):''}
+                    ${g!=='desligado'?this.actionBtn('Cargo',`App.editUserRole(${u.id},'${u.role}',${u.team_id||0},${u.company_id||0},'${(u.led_team_ids||[]).join(',')}')`):''}
+                    ${g!=='desligado'?this.actionBtn('🎯 Curso',`App.showAssignCourseModal(${u.id},'${u.username.replace(/'/g,"\\'")}')`):''}
+                    ${g!=='desligado'?this.actionBtn('🔑 Resetar',`App.triggerPasswordReset(${u.id},'${u.username}')`):''}
+                    ${g!=='desligado'&&this.user.id!==u.id?this.actionBtn('Desligar',`App.changeUserStatus(${u.id},'inactive','Desligar ${u.username}? A pessoa perde o acesso e sai das listas e do progresso. O histórico é mantido e dá para reativar depois.')`):''}
                     ${this.user.id!==u.id?this.actionBtn('🗑',`App.deleteUser(${u.id},'${u.username}')`,'danger'):''}
                 </div></td>
             </tr>`;
-        });
+        }).join('');
     },
 
-    async changeUserStatus(id, status) {
+    async changeUserStatus(id, status, msg) {
+        if(msg && !confirm(msg)) return;
         const fd=new FormData(); fd.append('new_status',status);
         await fetch(`/admin/users/${id}/status`,{method:'POST',headers:this.apiHeaders(),body:fd});
         this.renderAdminUsers();
@@ -280,6 +334,8 @@ Object.assign(App, {
         this._resetContainerStyles();
         const container=document.getElementById('app-container');
         container.innerHTML=this.sectionHeader({title:'Convites & Logs',actionLabel:'↻ Atualizar',actionFn:'App.renderAdminInvites()'})+`
+            <div style="margin-bottom:0.75rem"><input type="text" id="f-search" class="form-control" placeholder="🔍 Buscar por nome ou e-mail (procura em todos)..." style="max-width:360px"></div>
+            <div id="f-chips" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem"></div>
             <div class="card" style="overflow-x:auto;padding:0">
                 <table id="inv-table">
                     <thead><tr><th>Usuário</th><th>Status</th><th>Convidado por</th><th>Expira</th><th>Log</th><th>Ações</th></tr></thead>
@@ -287,24 +343,34 @@ Object.assign(App, {
                 </table>
             </div>`;
         const res=await fetch('/admin/invites',{headers:this.apiHeaders()});
-        const invites=await res.json();
-        const tbody=document.querySelector('#inv-table tbody'); tbody.innerHTML='';
-        if(!invites.length){tbody.innerHTML='<tr><td colspan="6"><div class="empty-state"><div class="empty-icon">📬</div><p>Nenhum convite encontrado.</p></div></td></tr>';return;}
-        invites.forEach(i=>{
+        this._iData=await res.json();
+        this._filterState('invites','enviado');
+        this._wireSearch('invites', this._paintInvites);
+        this._paintInvites();
+    },
+
+    _paintInvites() {
+        const invites=this._iData||[];
+        document.getElementById('f-chips').innerHTML=this._filterBarHtml('invites', invites);
+        const tbody=document.querySelector('#inv-table tbody');
+        const list=this._visibleItems('invites', invites);
+        if(!list.length){tbody.innerHTML='<tr><td colspan="6"><div class="empty-state"><div class="empty-icon">📬</div><p>Nenhum convite nesta lista.</p></div></td></tr>';return;}
+        tbody.innerHTML=list.map(i=>{
+            const g=this._userGroup(i.status);
             const expira=i.invite_expires_at?new Date(i.invite_expires_at).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—';
-            tbody.innerHTML+=`<tr>
-                <td><strong>${i.username}</strong><br><small style="color:var(--text-dim)">${i.email}</small></td>
+            return `<tr>
+                <td><strong>${i.username}</strong>${i.full_name?` <small style="color:var(--text-dim)">(${i.full_name})</small>`:''}<br><small style="color:var(--text-dim)">${i.email}</small></td>
                 <td>${this.statusBadge(i.status)}</td>
                 <td style="font-size:0.82rem">${i.invited_by||'—'}</td>
-                <td style="font-size:0.82rem">${expira}</td>
+                <td style="font-size:0.82rem">${g==='ativo'?'—':expira}</td>
                 <td style="font-size:0.78rem;color:var(--text-dim)">${i.last_email_status||'—'}</td>
                 <td><div style="display:flex;gap:4px;flex-wrap:wrap">
-                    ${this.actionBtn('Reenviar',`App.adminAction(${i.id},'resend_invite')`)}
-                    ${i.status!=='ativo'?this.actionBtn('Ativar',`App.adminAction(${i.id},'activate_manual')`,'success'):''}
-                    ${i.status!=='ativo'&&i.status!=='convite_expirado'?this.actionBtn('Cancelar',`App.adminAction(${i.id},'cancel_invite')`,'danger'):''}
+                    ${g!=='ativo'&&g!=='desligado'?this.actionBtn('Reenviar',`App.adminAction(${i.id},'resend_invite')`):''}
+                    ${i.status!=='ativo'&&g!=='desligado'?this.actionBtn('Ativar',`App.adminAction(${i.id},'activate_manual')`,'success'):''}
+                    ${i.status!=='ativo'&&i.status!=='convite_expirado'&&g!=='desligado'?this.actionBtn('Cancelar',`App.adminAction(${i.id},'cancel_invite')`,'danger'):''}
                 </div></td>
             </tr>`;
-        });
+        }).join('');
     },
 
     async adminAction(id, action) {

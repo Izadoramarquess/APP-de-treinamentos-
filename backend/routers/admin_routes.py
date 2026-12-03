@@ -512,6 +512,7 @@ def list_invites(db: Session = Depends(get_db), current_user: models.User = Depe
         out.append({
             "id": u.id,
             "username": u.username,
+            "full_name": u.full_name,
             "email": u.email,
             "role": u.role,
             "status": u.status,
